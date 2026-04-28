@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+  <title>Time Zone Bridge</title>
+  <style>
+    /* ── Smol design tokens translated to real CSS ── */
+    :root {
+      --bg-primary:    #ffffff;
+      --bg-secondary:  #f5f5f3;
+      --bg-tertiary:   #efede8;
+      --text-primary:  #1a1a18;
+      --text-secondary:#6b6a65;
+      --text-tertiary: #9c9a92;
+      --border-weak:   #e0dfd9;
+      --border-mid:    #ceccc6;
+      --border-strong: #b8b6b0;
+      --danger:        #c0392b;
+      --success-bg:    #eaf3de;
+      --success-text:  #3b6d11;
+      --success-border:#97c459;
+      --font-sans:     system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono:     ui-monospace, 'Cascadia Code', 'Menlo', monospace;
+      --radius-md:     8px;
+      --radius-lg:     12px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+      min-height: 100vh;
+      padding: 32px 16px 64px;
+    }
+
+    .card {
+      background: var(--bg-primary);
+      border: 0.5px solid var(--border-weak);
+      border-radius: var(--radius-lg);
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .header {
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 0.5px solid var(--border-weak);
+    }
+    .header h1 {
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--text-primary);
+      margin-bottom: 2px;
+    }
+    .header p {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .tz-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .field-group { display: flex; flex-direction: column; gap: 4px; }
+    .field-group label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      letter-spacing: 0.03em;
+    }
+    select, input[type="date"], input[type="time"] {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      color: var(--text-primary);
+      background: var(--bg-primary);
+      border: 0.5px solid var(--border-mid);
+      border-radius: var(--radius-md);
+      padding: 6px 10px;
+      outline: none;
+      -webkit-appearance: none;
+      appearance: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    select:hover, input:hover { border-color: var(--border-strong); }
+    select:focus, input:focus {
+      border-color: var(--text-primary);
+      box-shadow: 0 0 0 2px rgba(26,26,24,0.08);
+    }
+    select {
+      cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%236b6a65'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 9px center;
+      padding-right: 28px;
+    }
+    .tz-arrow {
+      font-size: 16px;
+      color: var(--text-tertiary);
+      padding-bottom: 5px;
+      flex-shrink: 0;
+    }
+
+    .date-block {
+      border: 0.5px solid var(--border-weak);
+      border-radius: var(--radius-lg);
+      margin-bottom: 10px;
+      overflow: hidden;
+    }
+    .date-hdr {
+      background: var(--bg-secondary);
+      border-bottom: 0.5px solid var(--border-weak);
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .date-lbl {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    input[type="date"] {
+      background: transparent;
+      border: none;
+      border-bottom: 0.5px solid var(--border-mid);
+      border-radius: 0;
+      padding: 2px 4px;
+      font-size: 13px;
+      box-shadow: none !important;
+    }
+    input[type="date"]:focus { border-bottom-color: var(--text-primary); }
+    .rm-btn {
+      margin-left: auto;
+      background: none;
+      border: none;
+      cursor: pointer;
+      font-size: 14px;
+      color: var(--text-tertiary);
+      padding: 2px 4px;
+      border-radius: 4px;
+      line-height: 1;
+      transition: color 0.12s, background 0.12s;
+    }
+    .rm-btn:hover { color: var(--danger); background: #fdf0ef; }
+
+    .col-hdrs {
+      display: grid;
+      grid-template-columns: minmax(0,1fr) 14px minmax(0,1fr) 18px minmax(0,1fr) 14px minmax(0,1fr) 28px;
+      gap: 5px;
+      padding: 7px 12px 2px;
+    }
+    .col-hdrs span {
+      font-size: 10px;
+      color: var(--text-tertiary);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .slots { padding: 4px 12px 8px; }
+    .slot-row {
+      display: grid;
+      grid-template-columns: minmax(0,1fr) 14px minmax(0,1fr) 18px minmax(0,1fr) 14px minmax(0,1fr) 28px;
+      gap: 5px;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+    .sep { font-size: 13px; color: var(--text-tertiary); text-align: center; }
+    .arr { font-size: 13px; color: var(--text-secondary); text-align: center; }
+    .conv-cell {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--bg-secondary);
+      border: 0.5px dashed var(--border-mid);
+      border-radius: var(--radius-md);
+      padding: 5px 7px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .add-slot-btn {
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--text-tertiary);
+      background: none;
+      border: 0.5px dashed var(--border-mid);
+      border-radius: var(--radius-md);
+      padding: 4px 10px;
+      cursor: pointer;
+      margin: 2px 0 0;
+      transition: color 0.12s, border-color 0.12s;
+    }
+    .add-slot-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+    .limit-notice {
+      font-size: 10px;
+      color: var(--danger);
+      padding: 2px 12px 6px;
+      display: none;
+    }
+    .limit-notice.visible { display: block; }
+
+    .global-actions { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+
+    button {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      color: var(--text-primary);
+      background: var(--bg-primary);
+      border: 0.5px solid var(--border-mid);
+      border-radius: var(--radius-md);
+      padding: 7px 14px;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+      line-height: 1;
+    }
+    button:hover { background: var(--bg-secondary); border-color: var(--border-strong); }
+    button:active { transform: scale(0.98); }
+
+    .output-section { border-top: 0.5px solid var(--border-weak); padding-top: 16px; }
+    .output-label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+    .output-box {
+      background: var(--bg-secondary);
+      border: 0.5px solid var(--border-weak);
+      border-radius: var(--radius-lg);
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.9;
+      white-space: pre-wrap;
+      min-height: 60px;
+      color: var(--text-primary);
+      position: relative;
+    }
+    .output-placeholder {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      color: var(--text-tertiary);
+      font-style: italic;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: var(--radius-md);
+    }
+    .copy-btn.copied {
+      background: var(--success-bg);
+      color: var(--success-text);
+      border-color: var(--success-border);
+    }
+
+    @media (max-width: 520px) {
+      .card { padding: 16px; }
+      .col-hdrs, .slot-row {
+        grid-template-columns: minmax(0,1fr) 10px minmax(0,1fr) 14px minmax(0,1fr) 10px minmax(0,1fr) 24px;
+        gap: 4px;
+      }
+      input[type="time"] { font-size: 11px; padding: 5px 5px; }
+      .conv-cell { font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1>Time zone bridge</h1>
+      <p>Convert meeting availability across time zones</p>
+    </div>
+
+    <div class="tz-bar">
+      <div class="field-group">
+        <label for="fromTZ">Your time zone</label>
+        <select id="fromTZ" aria-label="Source time zone"></select>
+      </div>
+      <div class="tz-arrow" aria-hidden="true">→</div>
+      <div class="field-group">
+        <label for="toTZ">Their time zone</label>
+        <select id="toTZ" aria-label="Destination time zone"></select>
+      </div>
+    </div>
+
+    <div id="dateBlocks" role="list" aria-label="Date blocks"></div>
+
+    <div class="global-actions">
+      <button id="addDateBtn">+ Add date</button>
+      <button id="clearBtn">Clear all</button>
+    </div>
+
+    <div class="output-section">
+      <div class="output-label">Output</div>
+      <div class="output-box" id="outputBox" aria-live="polite">
+        <span class="output-placeholder">Add dates and time ranges to generate output…</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MAX_BLOCKS = 30;
+    const MAX_SLOTS  = 20;
+
+    const ZONES = [
+      { label: "EST — Eastern",        iana: "America/New_York",    abbr: "EST"  },
+      { label: "CST — Central",        iana: "America/Chicago",     abbr: "CST"  },
+      { label: "MST — Mountain",       iana: "America/Denver",      abbr: "MST"  },
+      { label: "PST — Pacific",        iana: "America/Los_Angeles", abbr: "PST"  },
+      { label: "AKST — Alaska",        iana: "America/Anchorage",   abbr: "AKST" },
+      { label: "HST — Hawaii",         iana: "Pacific/Honolulu",    abbr: "HST"  },
+      { label: "GMT — London",         iana: "Europe/London",       abbr: "GMT"  },
+      { label: "CET — Paris/Berlin",   iana: "Europe/Paris",        abbr: "CET"  },
+      { label: "EET — Helsinki/Kyiv",  iana: "Europe/Helsinki",     abbr: "EET"  },
+      { label: "IST — India",          iana: "Asia/Kolkata",        abbr: "IST"  },
+      { label: "CST — Shanghai",       iana: "Asia/Shanghai",       abbr: "CST"  },
+      { label: "JST — Tokyo",          iana: "Asia/Tokyo",          abbr: "JST"  },
+      { label: "AEST — Sydney",        iana: "Australia/Sydney",    abbr: "AEST" },
+      { label: "NZST — Auckland",      iana: "Pacific/Auckland",    abbr: "NZST" },
+      { label: "BRT — Brasília",       iana: "America/Sao_Paulo",   abbr: "BRT"  },
+    ];
+
+    let blockCount = 0, slotCount = 0;
+
+    const getAbbr = iana => ZONES.find(z => z.iana === iana)?.abbr || '';
+
+    function todayStr() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    }
+
+    function nextDayStr(ds) {
+      const [y, m, d] = ds.split('-').map(Number);
+      const dt = new Date(y, m - 1, d + 1);
+      return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+    }
+
+    function getUTCFromLocal(ds, h, m, iana) {
+      const approx = new Date(`${ds}T${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:00Z`);
+      const pts = new Intl.DateTimeFormat('en-US', {
+        timeZone: iana, hour12: false,
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+      }).formatToParts(approx);
+      const lh = parseInt(pts.find(p => p.type === 'hour').value, 10);
+      const lm = parseInt(pts.find(p => p.type === 'minute').value, 10);
+      return approx.getTime() + ((h * 60 + m) - (lh * 60 + lm)) * 60000;
+    }
+
+    function convertTime(timeStr, dateStr, fromIana, toIana) {
+      if (!timeStr || !dateStr) return null;
+      const [h, m] = timeStr.split(':').map(Number);
+      const utcMs  = getUTCFromLocal(dateStr, h, m, fromIana);
+      const dest   = new Date(utcMs);
+      const timePts = new Intl.DateTimeFormat('en-US', {
+        timeZone: toIana, hour12: true, hour: 'numeric', minute: '2-digit'
+      }).formatToParts(dest);
+      const srcDayPts = new Intl.DateTimeFormat('en-US', {
+        timeZone: fromIana, day: '2-digit', month: '2-digit'
+      }).formatToParts(new Date(utcMs));
+      const dstDayPts = new Intl.DateTimeFormat('en-US', {
+        timeZone: toIana, year: 'numeric', day: '2-digit', month: '2-digit'
+      }).formatToParts(dest);
+      let hr = '', mn = '', ap = '';
+      for (const p of timePts) {
+        if (p.type === 'hour') hr = p.value;
+        if (p.type === 'minute') mn = p.value;
+        if (p.type === 'dayPeriod') ap = p.value;
+      }
+      const srcDay = srcDayPts.find(p=>p.type==='day').value + srcDayPts.find(p=>p.type==='month').value;
+      const dstDay = dstDayPts.find(p=>p.type==='day').value + dstDayPts.find(p=>p.type==='month').value;
+      let note = '';
+      if (srcDay !== dstDay) {
+        const [y, mo, d] = dateStr.split('-').map(Number);
+        const dY = dstDayPts.find(p=>p.type==='year').value;
+        const dM = dstDayPts.find(p=>p.type==='month').value;
+        const dD = dstDayPts.find(p=>p.type==='day').value;
+        const delta = Math.round((new Date(`${dY}-${dM}-${dD}`) - new Date(y, mo-1, d)) / 86400000);
+        if (delta) note = delta > 0 ? ` (+${delta})` : ` (${delta})`;
+      }
+      return `${hr}:${mn} ${ap}${note}`;
+    }
+
+    function fmt12(t) {
+      if (!t) return '';
+      const [h, m] = t.split(':').map(Number);
+      return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`;
+    }
+
+    function fmtDate(ds) {
+      if (!ds) return '';
+      const [y, mo, d] = ds.split('-').map(Number);
+      return new Date(y, mo-1, d).toLocaleDateString('en-US', { month:'numeric', day:'numeric', year:'numeric' });
+    }
+
+    function addDateBlock() {
+      const existing = Array.from(document.querySelectorAll('.date-block input[type="date"]'))
+        .map(i => i.value).filter(Boolean).sort();
+      if (existing.length >= MAX_BLOCKS) {
+        document.getElementById('addDateBtn').textContent = `+ Add date (max ${MAX_BLOCKS})`;
+        return;
+      }
+      blockCount++;
+      const bid       = blockCount;
+      const suggested = existing.length ? nextDayStr(existing[existing.length-1]) : todayStr();
+
+      const block = document.createElement('div');
+      block.className = 'date-block';
+      block.id = `block-${bid}`;
+      block.setAttribute('role', 'listitem');
+
+      const hdr = document.createElement('div');
+      hdr.className = 'date-hdr';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'date-lbl';
+      lbl.textContent = 'Date';
+
+      const dateInput = document.createElement('input');
+      dateInput.type  = 'date';
+      dateInput.id    = `date-${bid}`;
+      dateInput.value = suggested;
+      dateInput.setAttribute('aria-label', 'Date');
+      dateInput.addEventListener('change', updateOutput);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.className = 'rm-btn';
+      rmBtn.textContent = '✕';
+      rmBtn.setAttribute('aria-label', 'Remove date block');
+      rmBtn.addEventListener('click', () => removeDateBlock(bid));
+
+      hdr.append(lbl, dateInput, rmBtn);
+
+      const colHdrs = document.createElement('div');
+      colHdrs.className = 'col-hdrs';
+      colHdrs.innerHTML = '<span>start</span><span></span><span>end</span><span></span><span>→ start</span><span></span><span>→ end</span><span></span>';
+
+      const slotsDiv = document.createElement('div');
+      slotsDiv.className = 'slots';
+      slotsDiv.id = `slots-${bid}`;
+
+      const limitNotice = document.createElement('div');
+      limitNotice.className = 'limit-notice';
+      limitNotice.id = `limit-${bid}`;
+      limitNotice.textContent = `Maximum ${MAX_SLOTS} time ranges per date reached.`;
+
+      const addBtn = document.createElement('button');
+      addBtn.className = 'add-slot-btn';
+      addBtn.textContent = '+ time range';
+      addBtn.setAttribute('aria-label', 'Add time range');
+      addBtn.addEventListener('click', () => addSlot(bid));
+
+      const addWrap = document.createElement('div');
+      addWrap.style.cssText = 'padding: 0 12px 10px;';
+      addWrap.appendChild(addBtn);
+
+      block.append(hdr, colHdrs, slotsDiv, limitNotice, addWrap);
+      document.getElementById('dateBlocks').appendChild(block);
+      addSlot(bid);
+    }
+
+    function removeDateBlock(bid) {
+      document.getElementById(`block-${bid}`)?.remove();
+      updateOutput();
+    }
+
+    function addSlot(bid) {
+      const sc = document.getElementById(`slots-${bid}`);
+      if (!sc) return;
+      if (sc.querySelectorAll('.slot-row').length >= MAX_SLOTS) {
+        document.getElementById(`limit-${bid}`)?.classList.add('visible');
+        return;
+      }
+      slotCount++;
+      const sid = slotCount;
+
+      const row = document.createElement('div');
+      row.className = 'slot-row';
+      row.id = `slot-${bid}-${sid}`;
+
+      const mkTime = (id, label) => {
+        const inp = document.createElement('input');
+        inp.type = 'time'; inp.id = id;
+        inp.setAttribute('aria-label', label);
+        inp.addEventListener('input', () => onTC(bid, sid));
+        return inp;
+      };
+      const mkSep = (char, cls) => {
+        const d = document.createElement('div');
+        d.className = cls; d.textContent = char;
+        d.setAttribute('aria-hidden', 'true');
+        return d;
+      };
+      const mkConv = (id, label) => {
+        const d = document.createElement('div');
+        d.className = 'conv-cell'; d.id = id; d.textContent = '—';
+        d.setAttribute('aria-label', label);
+        return d;
+      };
+      const rmBtn = document.createElement('button');
+      rmBtn.className = 'rm-btn'; rmBtn.textContent = '✕';
+      rmBtn.setAttribute('aria-label', 'Remove time range');
+      rmBtn.addEventListener('click', () => removeSlot(bid, sid));
+
+      row.append(
+        mkTime(`s-${bid}-${sid}`, 'Start time'), mkSep('–','sep'),
+        mkTime(`e-${bid}-${sid}`, 'End time'),   mkSep('→','arr'),
+        mkConv(`cs-${bid}-${sid}`, 'Converted start'), mkSep('–','sep'),
+        mkConv(`ce-${bid}-${sid}`, 'Converted end'), rmBtn
+      );
+      sc.appendChild(row);
+    }
+
+    function removeSlot(bid, sid) {
+      document.getElementById(`slot-${bid}-${sid}`)?.remove();
+      const sc = document.getElementById(`slots-${bid}`);
+      if (sc && sc.querySelectorAll('.slot-row').length < MAX_SLOTS)
+        document.getElementById(`limit-${bid}`)?.classList.remove('visible');
+      updateOutput();
+    }
+
+    function onTC(bid, sid) {
+      const sv   = document.getElementById(`s-${bid}-${sid}`)?.value || '';
+      const ev   = document.getElementById(`e-${bid}-${sid}`)?.value || '';
+      const ds   = document.getElementById(`date-${bid}`)?.value || todayStr();
+      const fi   = document.getElementById('fromTZ').value;
+      const ti   = document.getElementById('toTZ').value;
+      const csEl = document.getElementById(`cs-${bid}-${sid}`);
+      const ceEl = document.getElementById(`ce-${bid}-${sid}`);
+      if (csEl) csEl.textContent = sv ? (convertTime(sv, ds, fi, ti) || '—') : '—';
+      if (ceEl) ceEl.textContent = ev ? (convertTime(ev, ds, fi, ti) || '—') : '—';
+      updateOutput();
+    }
+
+    function updateAll() {
+      document.querySelectorAll('.slot-row').forEach(row => {
+        const p = row.id.split('-');
+        const bid = parseInt(p[1], 10), sid = parseInt(p[2], 10);
+        if (!isNaN(bid) && !isNaN(sid)) onTC(bid, sid);
+      });
+    }
+
+    function updateOutput() {
+      const fi = document.getElementById('fromTZ').value;
+      const ti = document.getElementById('toTZ').value;
+      const fa = getAbbr(fi), ta = getAbbr(ti);
+      const lines = [];
+
+      document.querySelectorAll('.date-block').forEach(blockEl => {
+        const bid = parseInt(blockEl.id.split('-')[1], 10);
+        if (isNaN(bid)) return;
+        const ds = document.getElementById(`date-${bid}`)?.value || '';
+        const slots = [];
+        blockEl.querySelectorAll('.slot-row').forEach(slotEl => {
+          const sid = parseInt(slotEl.id.split('-')[2], 10);
+          if (isNaN(sid)) return;
+          const sv = document.getElementById(`s-${bid}-${sid}`)?.value || '';
+          const ev = document.getElementById(`e-${bid}-${sid}`)?.value || '';
+          if (!sv && !ev) return;
+          const csT = document.getElementById(`cs-${bid}-${sid}`)?.textContent || '—';
+          const ceT = document.getElementById(`ce-${bid}-${sid}`)?.textContent || '—';
+          const src = sv && ev ? `${fmt12(sv)}–${fmt12(ev)} ${fa}` : sv ? `${fmt12(sv)} ${fa}` : `${fmt12(ev)} ${fa}`;
+          const csc = csT !== '—' ? csT : null, cec = ceT !== '—' ? ceT : null;
+          const dst = sv&&ev&&csc&&cec ? `${csc}–${cec} ${ta}` : sv&&csc ? `${csc} ${ta}` : ev&&cec ? `${cec} ${ta}` : '';
+          slots.push(dst ? `${src} / ${dst}` : src);
+        });
+        if (slots.length) lines.push(`${fmtDate(ds)}  ${slots.join(',  ')}`);
+      });
+
+      const box = document.getElementById('outputBox');
+      box.innerHTML = '';
+      if (!lines.length) {
+        const ph = document.createElement('span');
+        ph.className = 'output-placeholder';
+        ph.textContent = 'Add dates and time ranges to generate output…';
+        box.appendChild(ph);
+        return;
+      }
+      const span = document.createElement('span');
+      span.id = 'outTxt';
+      span.textContent = lines.join('\n');
+      const btn = document.createElement('button');
+      btn.className = 'copy-btn';
+      btn.textContent = 'Copy';
+      btn.setAttribute('aria-label', 'Copy output to clipboard');
+      btn.addEventListener('click', doCopy);
+      box.append(span, btn);
+    }
+
+    function doCopy() {
+      const el = document.getElementById('outTxt');
+      if (!el) return;
+      navigator.clipboard.writeText(el.textContent).then(() => {
+        const b = document.querySelector('.copy-btn');
+        if (!b) return;
+        b.textContent = 'Copied!';
+        b.classList.add('copied');
+        setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('copied'); }, 1800);
+      });
+    }
+
+    function clearAll() {
+      document.getElementById('dateBlocks').innerHTML = '';
+      blockCount = 0; slotCount = 0;
+      document.getElementById('addDateBtn').textContent = '+ Add date';
+      updateOutput();
+    }
+
+    (function init() {
+      ['fromTZ','toTZ'].forEach(id => {
+        const sel = document.getElementById(id);
+        ZONES.forEach(z => {
+          const o = document.createElement('option');
+          o.value = z.iana; o.textContent = z.label;
+          sel.appendChild(o);
+        });
+      });
+      document.getElementById('fromTZ').value = 'America/New_York';
+      document.getElementById('toTZ').value   = 'America/Los_Angeles';
+      document.getElementById('fromTZ').addEventListener('change', updateAll);
+      document.getElementById('toTZ').addEventListener('change', updateAll);
+      document.getElementById('addDateBtn').addEventListener('click', addDateBlock);
+      document.getElementById('clearBtn').addEventListener('click', clearAll);
+      addDateBlock();
+    })();
+  </script>
+</body>
+</html>
